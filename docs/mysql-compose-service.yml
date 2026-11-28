@@ -1,0 +1,31 @@
+# Merge this service into the ONE root docker-compose.yml used by the team.
+# Do not create a second independent Compose project for MySQL.
+services:
+  mysql:
+    image: mysql:8.4
+    container_name: mysql-db
+    restart: "no"
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:3306:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./docker/mysql/conf/my.cnf:/etc/mysql/conf.d/zz-recovery.cnf:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - recovery-network
+
+# Add these at the root level only if they do not already exist.
+volumes:
+  mysql-data:
+
+networks:
+  recovery-network:
+    driver: bridge

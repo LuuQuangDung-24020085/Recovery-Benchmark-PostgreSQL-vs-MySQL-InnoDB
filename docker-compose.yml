@@ -1,0 +1,30 @@
+services:
+  mysql:
+    build:
+      context: ./docker/mysql
+      dockerfile: Dockerfile
+    image: recovery-lab-mysql:8.4
+    container_name: mysql-db
+    restart: "no"
+    env_file:
+      - .env
+    ports:
+      - "127.0.0.1:3307:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent'
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks:
+      - recovery-network
+
+volumes:
+  mysql-data:
+
+networks:
+  recovery-network:
+    driver: bridge
