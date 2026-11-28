@@ -1,0 +1,55 @@
+name: dbms-recovery
+
+services:
+  postgres:
+    build:
+      context: ./docker/postgres
+    image: dbms-recovery-postgres:17
+    container_name: dbms-postgres
+    restart: "no"
+    cpus: "${DB_CPUS:-2.0}"
+    mem_limit: "${DB_MEMORY:-2g}"
+
+    env_file:
+      - .env
+
+    ports:
+      - "127.0.0.1:5434:5432"
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+    command:
+      - postgres
+      - "-c"
+      - "wal_level=replica"
+      - "-c"
+      - "archive_mode=on"
+      - "-c"
+      - "archive_timeout=60s"
+      - "-c"
+      - "archive_command=if [ -f /wal-archive/%f ]; then cmp -s %p /wal-archive/%f; else cp %p /wal-archive/%f; fi"
+      - "-c"
+      - "fsync=on"
+      - "-c"
+      - "synchronous_commit=on"
+      - "-c"
+      - "full_page_writes=on"
+
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - postgres-wal:/wal-archive
+
+    networks:
+      - recovery-network
+
+volumes:
+  postgres-data:
+  postgres-wal:
+
+networks:
+  recovery-network:

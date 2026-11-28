@@ -12,6 +12,11 @@ binlog.*
 *.ibd
 *.ibdata
 *.log
+!experiments/crash-recovery/postgres/**/*.log
+!experiments/pitr/postgres/**/*.log
+!experiments/baseline/postgres/**/*.log
+!experiments/wal/postgres/**/*.log
+!experiments/commit-phases/postgres/**/*.log
 *.pid
 
 # Backups
