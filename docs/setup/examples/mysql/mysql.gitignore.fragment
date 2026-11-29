@@ -1,0 +1,7 @@
+# MySQL Role 1 — append these entries to the repository-root .gitignore
+/backups/mysql/
+/results/mysql/
+/mysql-data/
+/binlog.[0-9]*
+/experiments/crash-recovery/mysql/*.log
+/experiments/pitr/mysql/*.binlog

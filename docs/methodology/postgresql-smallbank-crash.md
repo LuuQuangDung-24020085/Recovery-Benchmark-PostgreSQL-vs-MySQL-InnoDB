@@ -1,45 +1,44 @@
-# Crash Recovery khi BenchBase SmallBank đang chạy
+# CR04 PostgreSQL khi SmallBank hoạt động
 
-`benchbase/scripts/postgres_smallbank_crash.py` thực hiện crash trên PostgreSQL
-nguồn khi workload BenchBase SmallBank đang tạo giao dịch thật. Chạy trong Ubuntu/WSL
-với distribution đã dùng cho baseline. Không chạy đồng thời với baseline hoặc
-các kịch bản recovery khác.
+Điểm thực thi: `scripts/postgres/postgres_smallbank_crash.py`. CR01–CR03 nằm trong `matched_recovery.py`, không nằm trong file này.
 
-## Quy trình và đầu ra
+## Quy trình hiện tại
 
-Script kiểm tra đầu vào và snapshot dữ liệu, chạy SmallBank rate 100 với một
-terminal, isolation SERIALIZABLE và transaction mix như baseline. Sau tối thiểu
-30 giây, script yêu cầu có connection SmallBank đang trong transaction và bộ đếm
-update trên checking/savings đã tăng. Không gây crash nếu thiếu các bằng chứng này.
+1. Kiểm Java/distribution, endpoint, cấu hình và máy chủ.
+2. Reset, kiểm seed chung; lưu snapshot trước tải.
+3. Chạy SmallBank 300 giây, 100 yêu cầu/giây, một terminal, SERIALIZABLE và tỷ lệ nghiệp vụ như baseline.
+4. Chờ lần đầu quan sát UPDATE đang hoạt động; lấy đó làm mốc neo.
+5. Đợi offset, lưu bằng chứng, yêu cầu SIGKILL, xác nhận exit 137, restart và chờ `SELECT 1`.
+6. Xử lý client và kiểm chứng dữ liệu sau mốc kết thúc RTO; lưu kết quả.
 
-Script kill container nguồn, dừng đúng tiến trình BenchBase do lượt này tạo,
-khởi động lại PostgreSQL và chờ truy vấn vào accounts thành công khi database
-đã hết recovery. Snapshot và kiểm tra dữ liệu đầy đủ được chạy sau mốc kết thúc RTO.
-Container nguồn được start lại trong bước kết thúc khi đã gây crash; script không
-xóa volume hoặc tạo lại dataset.
+`--offset` nằm trong60–240 giây. Nếu không truyền, script chọn một số nguyên ngẫu nhiên trong khoảng này. Khi đối chiếu, truyền cùng các offset đã chốt cho hai hệ; ba mốc60/120/180 không tự chứng minh phân phối thời điểm lỗi ngẫu nhiên.
 
-```powershell
-wsl -d Ubuntu -- python3 /mnt/d/DBMS/recovery-lab/Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB/benchbase/scripts/postgres_smallbank_crash.py
+## Cách chạy
+
+Xem tham số, không thực thi:
+
+```bash
+python3 -B scripts/postgres/postgres_smallbank_crash.py --help
 ```
 
-Bằng chứng nằm trong `experiments/crash-recovery/postgres/smallbank-<run>/`:
-run metadata, cấu hình đã che mật khẩu, observation/fault, snapshot trước/sau,
-log PostgreSQL, log BenchBase, output BenchBase nếu có và result.json. BenchBase
-bị ngắt có thể chưa xuất raw CSV/summary; không coi output thiếu là một lượt
-benchmark hoàn chỉnh và không lấy TPS của phần chạy bị ngắt thay cho baseline.
+Một lượt thực thi thật, có reset và kill container lab:
 
-## Cách diễn giải
+```bash
+python3 -B scripts/postgres/postgres_smallbank_crash.py --offset 60
+```
 
-- RTO tính từ trước lời gọi kill tới truy vấn accounts thành công, gồm thời gian
-  dừng client và khởi động lại có chủ động. Ghi cùng định nghĩa khi so với MySQL.
-- Tính toàn vẹn kiểm tra số hàng, NULL và orphan. Hash trước/sau có thể khác vì
-  SmallBank thực hiện các giao dịch cập nhật hợp lệ; script không yêu cầu hash giữ nguyên.
-- Không có commit-ACK journal cho transaction BenchBase nên RPO của workload này
-  để null/chưa đo. Không suy ra RPO bằng 0 từ row count hoặc từ workload phụ trợ.
-- Quan sát transaction trước khi gửi Docker kill có độ trễ; không khẳng định trạng
-  thái chính xác của transaction tại thời điểm tín hiệu được xử lý.
-- Đây chưa phải kiểm chứng đầy đủ tính đúng ngữ nghĩa của mọi transaction.
+Cho ba lượt đối chiếu dùng bộ điều phối [matched-trials](matched-trials.md) với `--scenarios cr04 --trials 3 --offsets 60,120,180`, thêm `--execute` khi thực thi.
 
-Lượt crash bằng `scripts/postgres/recovery.py crash` là phép kiểm chứng riêng về
-ACK và tính nguyên tử của chuyển tiền trong schema phụ trợ. Giữ riêng hai loại
-kết quả và không gộp chúng thành cùng một workload.
+## Đầu ra và diễn giải
+
+Mặc định: `results/raw/postgres-aligned/cr04/<mã_lượt>/`; khi suite gọi, kết quả nằm trong thư mục con của suite.
+
+- `run.json`, `config.redacted.xml`, `seed-reset.json`: điều kiện và dữ liệu đầu vào.
+- `inflight-observation.json`, `fault.json`: UPDATE đầu tiên, điểm lỗi và offset.
+- `smallbank-before.json`, `smallbank-after.json`: kiểm chứng sau tải/crash.
+- `benchbase-console.log`, `benchbase-output/`: dữ liệu client nếu được xuất.
+- `result.json`: RTO, mã thoát và kết quả kiểm chứng.
+
+RTO tính ngay trước yêu cầu Docker SIGKILL đến `SELECT 1` thành công; gồm restart, không gồm xử lý client và kiểm chứng đầy đủ cuối lượt. Số dòng/NULL/orphan/cấu trúc được kiểm tra; hash số dư có thể thay đổi hợp lệ do workload.
+
+Client thoát 0 không chứng minh mọi giao dịch đã thành công. Không có nhật ký ACK độc lập cho mọi giao dịch SmallBank nên RPO toàn workload chưa đo. SIGKILL container không tương đương mất điện máy chủ vật lý.

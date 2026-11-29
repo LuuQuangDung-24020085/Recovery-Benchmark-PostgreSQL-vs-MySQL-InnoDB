@@ -1,48 +1,39 @@
-# PITR khi xóa nhầm dữ liệu SmallBank
+# PITR01 PostgreSQL: phục hồi trước DELETE
 
-Chạy script bằng Python 3 trong Ubuntu/WSL, sau khi đóng các client và workload
-khác trên database nguồn:
+Điểm thực thi chính: `scripts/postgres/matched_recovery.py --scenario pitr01`. `scripts/postgres/postgres_smallbank_pitr.py` gọi chuyển tiếp sang cùng runner. `legacy_main()` trong file chuyển tiếp giữ triển khai cũ để tra cứu, không được gọi bởi `main()` hiện tại.
 
-```powershell
-wsl -d Ubuntu -- python3 /mnt/d/DBMS/recovery-lab/Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB/benchbase/scripts/postgres_smallbank_pitr.py
+## Quy trình hiện tại
+
+1. Kiểm môi trường, tạo nguồn PostgreSQL riêng và nạp/kiểm seed chung. Không xóa dữ liệu trên `dbms-postgres` để tạo lỗi PITR.
+2. Tạo physical base backup và xác minh vật liệu phục hồi.
+3. Thực hiện ba giao dịch hợp lệ: chuyển 100 giữa checking khách 0/1, cộng 250 savings khách 0, cộng 75 checking khách 1.
+4. Lưu snapshot đích, tạo named restore point và xác nhận WAL chứa target đã archive.
+5. DELETE 1000 checking đầu tiên theo custid và COMMIT trên nguồn riêng; xác nhận lỗi.
+6. Restore backup vào đích riêng, replay WAL đến restore point và promotion.
+7. Kiểm dữ liệu phục hồi khớp toàn bộ snapshot target, gồm số dư nghiệp vụ và những dòng đã xóa.
+
+Không thực hiện bước chèn trả 100 dòng vào nguồn chính của triển khai cũ. Nguồn/đích thử nghiệm và volume được giữ để đối chiếu; container thử nghiệm được dừng sau xử lý theo runner.
+
+## Lập chính sách và thực thi
+
+Chạy trong Ubuntu/WSL, từ thư mục gốc:
+
+```bash
+python3 -B scripts/postgres/matched_recovery.py --scenario pitr01
 ```
 
-## Quy trình
+Không có `--execute`, lệnh chỉ in chính sách. Lệnh sau thực thi thật trên nguồn/đích PITR riêng:
 
-1. Kiểm tra dữ liệu và cấu hình; tạo schema phụ trợ; lấy physical base backup.
-2. Verify backup nguồn, bản host và ghi metadata, dung lượng cùng thời gian từng pha.
-3. Chạy SmallBank thật 60 giây ở rate 100, một terminal, SERIALIZABLE, cùng mix baseline.
-4. Chờ BenchBase hoàn tất và các client đóng; xác nhận dữ liệu có thay đổi hợp lệ.
-5. Chụp snapshot target, tạo restore point và xác nhận WAL chứa target đã archive.
-6. Lưu 100 dòng checking với custid 1..100 ra file trước khi xóa; DELETE và COMMIT.
-7. Xác nhận nguồn thiếu đúng 100 dòng và archive đã bao gồm sự cố.
-8. Restore base backup vào volume mới, verify bản copy, replay WAL đến named target.
-9. Xác nhận snapshot của cả ba bảng khớp target, bao gồm 100 dòng đã xóa.
-10. Sau kiểm chứng, chèn trả các dòng gốc vào nguồn bằng dữ liệu đã lưu và kiểm tra
-    snapshot nguồn khớp target. Dừng container restore để giải phóng RAM; giữ backup,
-    volume, container và toàn bộ bằng chứng.
+```bash
+python3 -B scripts/postgres/matched_recovery.py --scenario pitr01 --execute
+```
 
-PITR và bước chèn trả nguồn là hai thao tác khác nhau. Kết quả phục hồi được
-kiểm chứng trên volume mới trước khi sửa nguồn. Bước sửa nguồn không tính vào RTO
-và cho phép lượt tiếp theo bắt đầu với dataset đầy đủ. Nếu sửa nguồn không đạt,
-script báo fail; không tiếp tục bộ lặp.
+Nếu dùng file chuyển tiếp, giữ nguyên `--scenario pitr01`; mặc định parser của nó là PITR02, không thuộc phạm vi chính. Chạy lặp qua [matched-trials](matched-trials.md) với `--scenarios pitr01 --trials 3`.
 
-## Đo và bằng chứng
+## Đầu ra và mốc thời gian
 
-Bằng chứng nằm ở `experiments/pitr/postgres/sb-<run>/`, backup host ở
-`backups/postgres/sb-<run>/base/`. Script tạo thêm các bản backup tạm và volume
-phục hồi; mỗi lượt chiếm thêm dung lượng và không tự xóa chúng.
+Mặc định: `results/raw/postgres-aligned/pitr01/<mã_lượt>/`, hoặc thư mục con suite. Các tệp chính: `backup.json`, `backup_manifest.json`, `fault.json`, thông tin tài nguyên, `smallbank-target.json`, `smallbank-restored.json`, `result.json`.
 
-- `benchbase-output/`, `benchbase-console.log`: workload hợp lệ sau backup.
-- `checking-before-delete.json`, `fault.json`, `smallbank-damaged.json`: dữ liệu gốc và DELETE đã commit.
-- `smallbank-target.json`, `smallbank-restored.json`: snapshot tại target và sau PITR.
-- `smallbank-source-repaired.json`: dữ liệu nguồn sau khi chèn trả.
-- `result.json`: target, RTO, thời gian copy/verify và startup/replay/probe, kết quả từng kiểm tra.
+`pitr_recovery_ms` bao quanh restore, replay/promotion và kiểm chứng. Không gồm chuẩn bị nguồn, backup, thu thập WAL và cấp phát volume. `replay_ms` PostgreSQL bao gồm startup đích; MySQL chuẩn bị đích rỗng trước restore nên hai công đoạn không tương đương nội bộ. Các container PITR riêng không tự thừa hưởng giới hạn2 CPU/2 GiB của Compose.
 
-RTO không bao gồm backup, tạo workload, gây lỗi hoặc sửa nguồn. Thời gian replay
-được báo cùng startup và probe, không coi đây là thời gian replay thuần của engine.
-RPO của từng giao dịch BenchBase chưa đo vì chưa có commit-ACK journal. Kiểm tra ACK
-của workload phụ trợ được ghi riêng trong `auxiliary_ack_validation`.
-
-Không khẳng định backup stack PostgreSQL và MySQL tương đương nếu một bên physical,
-một bên logical. Khi so sánh, công bố phương pháp backup và giữ cùng định nghĩa đo.
+Khớp snapshot target chứng minh đúng điểm phục hồi; không tự chứng minh RPO toàn workload bằng 0. Phân biệt với [PITR phụ trợ có nhật ký ACK](postgresql-auxiliary-recovery.md). PITR02 còn trong mã cho mở rộng, không gộp vào PITR01.

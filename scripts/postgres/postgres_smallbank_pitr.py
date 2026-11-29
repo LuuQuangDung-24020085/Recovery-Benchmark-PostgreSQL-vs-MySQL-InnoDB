@@ -1,9 +1,17 @@
 """SmallBank PITR: backup, real workload, committed DELETE, restore and source repair. Run in Ubuntu/WSL."""
+
+# Support direct CLI execution and repository package imports.
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import argparse
 import copy
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -12,11 +20,10 @@ import tempfile
 import uuid
 import xml.etree.ElementTree as ET
 
-import postgres_baseline as baseline
+from scripts.postgres import postgres_baseline as baseline
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts/postgres'))
-import recovery
+from scripts.postgres import recovery
 
 
 def repair_source(lab):
@@ -34,11 +41,12 @@ def repair_source(lab):
             'note': 'After PITR validation, reinsert original deleted checking rows on source; not included in RTO'}
 
 
-def main():
+def legacy_main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--distribution', type=Path,
                         default=Path('/home/nhan/database-recovery/dist/postgres/benchbase-postgres'))
     parser.add_argument('--container', default='dbms-postgres')
+    parser.add_argument('--java-bin', default=os.environ.get('JAVA_BIN', 'java'), help='Exact Java executable; defaults to JAVA_BIN or PATH java')
     parser.add_argument('--workload-seconds', type=int, default=60)
     parser.add_argument('--backup-timeout', type=int, default=1800)
     parser.add_argument('--timeout', type=int, default=180)
@@ -47,7 +55,7 @@ def main():
     if not 10 <= args.workload_seconds <= 600 or args.backup_timeout < 30 or args.timeout < 30 or not 1 <= args.transactions <= 10000:
         parser.error('workload-seconds must be 10..600; timeouts >=30; transactions 1..10000')
     dist = args.distribution.expanduser().resolve()
-    java = shutil.which('java')
+    java = shutil.which(str(Path(args.java_bin).expanduser()))
     jar = dist / 'benchbase.jar'
     if not java or not jar.is_file():
         raise RuntimeError('Java and BenchBase distribution are required')
@@ -161,6 +169,13 @@ def main():
         recovery.save(out / 'result.json', result)
         print(json.dumps(result, indent=2), flush=True)
     return 0 if result['passed'] else 1
+
+
+def main():
+    # The old auxiliary-journal PITR is retained for historical interpretation.
+    # This entry point now uses the matched SmallBank protocol and requires --execute.
+    from scripts.postgres import matched_recovery
+    return matched_recovery.main()
 
 
 if __name__ == '__main__':

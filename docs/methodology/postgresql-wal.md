@@ -1,35 +1,26 @@
-# Đo dung lượng WAL trong khoảng chạy SmallBank
+# Thu số đo WAL khi chạy SmallBank
 
-Chạy bằng Python 3 trong Ubuntu/WSL:
+Điểm chạy: `scripts/postgres/postgres_baseline.py --measure-wal`, trong Ubuntu/WSL. Phép thu WAL dùng cùng chính sách baseline hiện tại: mặc định 3 lượt, mỗi lượt60 giây đo, warm-up riêng0, reset/kiểm seed trước từng lượt.
 
-```powershell
-wsl -d Ubuntu -- python3 /mnt/d/DBMS/recovery-lab/Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB/benchbase/scripts/postgres_baseline.py --measure-wal
+```bash
+python3 -B scripts/postgres/postgres_baseline.py --measure-wal --runs 3 --warmup-seconds 0
 ```
 
-Lệnh chạy 5 lượt, mỗi lượt có 30 giây warm-up và 60 giây đo, giữ nguyên tham số
-baseline. Không chạy cùng backup, recovery, benchmark khác hoặc client ghi dữ liệu.
-Các transaction SmallBank làm thay đổi số dư trên dataset hiện có; không reset
-schema hoặc dữ liệu. Không cần lặp lại crash/PITR để bổ sung số đo WAL này.
+Đây là lệnh chạy workload thật và reset dữ liệu. Không chạy đồng thời benchmark, backup hoặc client ghi khác.
 
-Các snapshot bộ đếm được lấy ngay trước và sau tiến trình Java của lượt đo,
-không gồm tiến trình warm-up riêng:
+## Chỉ số
 
-- `pg_stat_wal.wal_bytes`, `wal_records`, `wal_fpi`: chênh lệch byte, record và full-page image.
-- `pg_current_wal_insert_lsn()`: chênh lệch vị trí LSN, được lưu riêng vì có thể gồm padding khi đổi segment.
-- Timestamp, postmaster start và stats reset: loại phép đo khi restart/reset bộ đếm giữa hai mốc.
+- Chênh lệch `pg_stat_wal.wal_bytes`, `wal_records`, `wal_fpi` giữa trước/sau tiến trình Java của lượt đo.
+- Chênh lệch LSN được lưu riêng; có thể gồm padding khi đổi segment.
+- Mốc quan sát, thời điểm postmaster và stats reset để phát hiện restart/reset giữa hai snapshot.
+- Byte/request sử dụng số yêu cầu được đo của BenchBase, không phải số giao dịch commit đã được đối soát ACK.
 
-Đây là phạm vi toàn cluster, gồm hoạt động nền và khoảng khởi động/kết thúc Java;
-không khẳng định số byte chỉ thuộc riêng transaction SmallBank. Thống kê WAL được
-cập nhật bởi server nên ghi rõ phạm vi snapshot, không diễn giải là tracing từng transaction.
-Không chủ động checkpoint hoặc switch WAL trong lượt đo. Số byte/request dùng
-Measured Requests của BenchBase, không phải số transaction commit.
+Các bộ đếm có phạm vi toàn cluster và khoảng đo chứa hoạt động nền/khởi động/kết thúc Java. Reset seed nằm trước snapshot lượt đo; không diễn giải số byte là tracing độc quyền từng giao dịch SmallBank. Script không chủ động checkpoint hoặc switch WAL trong pha đo.
 
-Output nằm riêng trong `experiments/wal/postgres/<timestamp>/`: run metadata,
-raw BenchBase, config che mật khẩu, wal-before/after/delta mỗi lượt, measurements và
-result. Các kết quả baseline/crash/PITR trước đó được giữ nguyên.
+## Đầu ra
 
-Chạy `python evaluation/metrics/summarize_postgres.py` để cập nhật báo cáo sau khi đo.
+Mặc định: `results/raw/postgres-aligned/wal/<mã_lượt>/`. Metadata, cấu hình che mật khẩu, output BenchBase, `wal-before.json`, `wal-after.json`, `wal-delta.json`, `measurements.json` và `result.json` được lưu theo từng lượt/đợt.
 
-Tài liệu đối chiếu:
-https://www.postgresql.org/docs/17/monitoring-stats.html#MONITORING-PG-STAT-WAL-VIEW
-https://www.postgresql.org/docs/17/functions-admin.html#FUNCTIONS-ADMIN-BACKUP
+`evaluation/metrics/summarize_postgres.py` hiện đọc các nhánh `experiments/` của bộ cũ, không tự tổng hợp đầu ra matched trong `results/raw/postgres-aligned/`. Đọc kết quả ở đúng thư mục mới; không đổi mốc hoặc gộp số cũ để chạy lại báo cáo.
+
+Xem [baseline](postgresql-baseline.md) và [phạm vi chỉ số](matched-trials.md). Tài liệu tham khảo: https://www.postgresql.org/docs/17/monitoring-stats.html#MONITORING-PG-STAT-WAL-VIEW.

@@ -1,11 +1,20 @@
-"""Run SmallBank on an existing dataset. Run this script with Python 3 inside Ubuntu/WSL."""
+"""Run SmallBank with verified common-seed reset per trial, inside Ubuntu/WSL."""
+
+# Support direct CLI execution and repository package imports.
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import argparse
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import statistics
+import time
 import subprocess
 import sys
 import tempfile
@@ -16,6 +25,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / 'benchbase/configs/postgres/smallbank_baseline.xml'
+from scripts.postgres import matched_protocol
 
 
 def utc():
@@ -104,19 +114,22 @@ def main():
                         default=Path('/home/nhan/database-recovery/dist/postgres/benchbase-postgres'))
     parser.add_argument('--source-dir', type=Path, help='Optional BenchBase source checkout; HEAD is recorded, not proof of JAR build provenance')
     parser.add_argument('--container', default='dbms-postgres')
-    parser.add_argument('--runs', type=int, default=5)
-    parser.add_argument('--warmup-seconds', type=int, default=30)
+    parser.add_argument('--java-bin', default=os.environ.get('JAVA_BIN', 'java'), help='Exact Java executable; defaults to JAVA_BIN or PATH java')
+    parser.add_argument('--runs', type=int, default=matched_protocol.TRIALS)
+    parser.add_argument('--warmup-seconds', type=int, choices=[0], default=0, help='MySQL-aligned baseline adds no separate warm-up')
+    parser.add_argument('--cooldown', type=float, default=5, help='Seconds between individual trials, excluded from measurement')
+    parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--check-only', action='store_true', help='Check dependencies, DB and config; do not execute workload')
     parser.add_argument('--measure-wal', action='store_true', help='Measure cluster-wide WAL counters around each measured run; save separately under experiments/wal')
     args = parser.parse_args()
-    if args.runs < 1 or args.warmup_seconds < 0:
-        parser.error('runs must be positive and warmup-seconds must be nonnegative')
+    if args.runs < 1 or args.cooldown < 0:
+        parser.error('runs must be positive and cooldown nonnegative')
     dist = args.distribution.expanduser().resolve()
     jar = dist / 'benchbase.jar'
     sample = dist / 'config/postgres/sample_smallbank_config.xml'
     if not jar.is_file() or not sample.is_file():
         raise RuntimeError('Distribution must contain benchbase.jar and config/postgres/sample_smallbank_config.xml')
-    java = shutil.which('java')
+    java = shutil.which(str(Path(args.java_bin).expanduser()))
     if not java:
         raise RuntimeError('Java must be available inside Ubuntu/WSL')
     docker = select_docker()
@@ -133,11 +146,13 @@ def main():
     actual_types = [n.text for n in source.findall('transactiontypes/transactiontype/name')]
     if actual_types != expected_types:
         raise RuntimeError('Transaction order differs from installed sample; review config before running')
-    parsed_url = urlsplit(config.findtext('url').removeprefix('jdbc:'))
+    parsed_url = matched_protocol.validate_main_endpoint(config.findtext('url'))
     database = parsed_url.path.lstrip('/')
     user = config.findtext('username')
     if not database or parsed_url.username or parsed_url.password:
         raise RuntimeError('Expected JDBC URL without embedded credentials and with database name')
+    if args.container != 'dbms-postgres' or database != 'benchbase':
+        raise RuntimeError('Aligned baseline is restricted to dbms-postgres/benchbase')
     secret = config.findtext('password') or ''
     def redact(value):
         return value.replace(secret, 'REDACTED') if secret else value
@@ -186,8 +201,10 @@ COMMIT;"""
                 'image_id': image, 'nano_cpus_and_memory_bytes': resources,
                 'source_head': None, 'source_head_proves_jar_build': False,
                 'comparison_status': 'provisional_until_MySQL_config_and_build_provenance_agreed',
-                'dataset_policy': 'Existing dataset; no create/load/reset. Runs share evolving balances.',
-                'warmup_policy': 'Separate execute before EVERY measured run; warmup output excluded from aggregate',
+                'dataset_policy': 'Reset and verify pinned MySQL seed before EVERY individual measured run; reset excluded from measurement',
+                'warmup_policy': 'No separate warm-up, matching MySQL baseline launcher',
+                'dataset_provenance': matched_protocol.provenance(),
+                'cooldown_seconds': args.cooldown,
                 'warmup_seconds': args.warmup_seconds, 'runs': args.runs, 'integrity_before': before,
                 'smallbank_balance_columns': balance_columns}
     metadata['mode'] = 'wal-measurement' if args.measure_wal else 'baseline'
@@ -201,8 +218,7 @@ COMMIT;"""
         print(json.dumps(metadata, ensure_ascii=False, indent=2))
         print('CHECK PASSED: dependencies, XML and existing SmallBank dataset. No benchmark executed.')
         return
-    out = ROOT / 'experiments' / ('wal' if args.measure_wal else 'baseline') / 'postgres' / datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
-    out.mkdir(parents=True, exist_ok=False)
+    out = matched_protocol.output_directory(args.output_dir, 'wal' if args.measure_wal else 'baseline')
     save(out / 'run.json', metadata)
     print(f'Output: {out}', flush=True)
     rows = []
@@ -213,6 +229,7 @@ COMMIT;"""
             for run in range(1, args.runs + 1):
                 run_dir = out / f'run-{run:02d}'
                 run_dir.mkdir()
+                matched_protocol.reset_trial(args.container, database, run_dir / 'seed-reset.json')
                 ET.ElementTree(safe_config).write(run_dir / 'config.redacted.xml', encoding='utf-8', xml_declaration=True)
                 for phase, seconds in [('warmup', args.warmup_seconds), ('measured', int(config.findtext('works/work/time')))]:
                     if not seconds:
@@ -252,6 +269,9 @@ COMMIT;"""
                     raise RuntimeError('Measured summary has wrong DBMS or no requests')
                 latency = summary['Latency Distribution']
                 rows.append({'run': run, 'requests': summary['Measured Requests'],
+                             'measured_requests': summary['Measured Requests'],
+                             'throughput_req_s': summary['Throughput (requests/second)'],
+                             'goodput_req_s': summary.get('Goodput (requests/second)'),
                              'throughput_rps': summary['Throughput (requests/second)'],
                              'mean_latency_ms': latency['Average Latency (microseconds)'] / 1000,
                              'p95_latency_ms': latency['95th Percentile Latency (microseconds)'] / 1000,
@@ -265,6 +285,8 @@ COMMIT;"""
                 if after != before:
                     raise RuntimeError('SmallBank row counts changed during baseline')
                 save(out / 'measurements.json', rows)
+                if run < args.runs:
+                    time.sleep(args.cooldown)
         stats = {}
         fields = ['throughput_rps', 'mean_latency_ms', 'p95_latency_ms', 'p99_latency_ms']
         if args.measure_wal:

@@ -1,8 +1,17 @@
 """Crash PostgreSQL while real BenchBase SmallBank runs. Execute inside Ubuntu/WSL."""
+
+# Support direct CLI execution and repository package imports.
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import argparse
 import copy
 import hashlib
 import json
+import os
+import random
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,11 +23,11 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 import uuid
 import xml.etree.ElementTree as ET
 
-import postgres_baseline as baseline
+from scripts.postgres import postgres_baseline as baseline
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'scripts/postgres'))
-import recovery
+from scripts.postgres import recovery
+from scripts.postgres import matched_protocol
 
 
 def structural_integrity(before, after):
@@ -31,16 +40,19 @@ def main():
     parser.add_argument('--distribution', type=Path,
                         default=Path('/home/nhan/database-recovery/dist/postgres/benchbase-postgres'))
     parser.add_argument('--container', default='dbms-postgres')
-    parser.add_argument('--load-seconds', type=int, default=30, help='Minimum runtime before observing active workload and injecting crash')
+    parser.add_argument('--java-bin', default=os.environ.get('JAVA_BIN', 'java'), help='Exact Java executable; defaults to JAVA_BIN or PATH java')
+    parser.add_argument('--offset', type=int, help='Crash seconds after first observed UPDATE; default uniform integer 60..240')
+    parser.add_argument('--output-dir', type=Path)
     parser.add_argument('--timeout', type=int, default=180)
     args = parser.parse_args()
-    if not 10 <= args.load_seconds <= 300 or args.timeout < 30:
-        parser.error('load-seconds must be 10..300; timeout must be >=30')
+    if args.timeout < 30:
+        parser.error('timeout must be >=30')
+    offset = matched_protocol.validate_offset(args.offset if args.offset is not None else random.SystemRandom().randint(60, 240))
     dist = args.distribution.expanduser().resolve()
     jar = dist / 'benchbase.jar'
     source = ET.parse(dist / 'config/postgres/sample_smallbank_config.xml').getroot()
     config = ET.parse(baseline.TEMPLATE).getroot()
-    java = shutil.which('java')
+    java = shutil.which(str(Path(args.java_bin).expanduser()))
     if not java or not jar.is_file():
         raise RuntimeError('Java and installed BenchBase distribution are required')
     for key in ('type', 'driver', 'url', 'username', 'password'):
@@ -56,22 +68,22 @@ def main():
         return value.replace(secret, 'REDACTED') if secret else value
     run_id = recovery.utc().replace('-', '').replace(':', '').replace('.', '') + '-' + uuid.uuid4().hex[:8]
     application = 'smallbank_crash_' + uuid.uuid4().hex[:12]
-    url = urlsplit(config.findtext('url').removeprefix('jdbc:'))
+    url = matched_protocol.validate_main_endpoint(config.findtext('url'))
     if url.username or url.password:
         raise RuntimeError('JDBC URL must not embed credentials')
     query = [(key, value) for key, value in parse_qsl(url.query) if key.lower() != 'applicationname']
     query.append(('ApplicationName', application))
     config.find('url').text = 'jdbc:' + urlunsplit(url._replace(query=urlencode(query)))
-    config.find('works/work/time').text = str(args.load_seconds + args.timeout + 60)
-    out = ROOT / 'experiments/crash-recovery/postgres' / ('smallbank-' + run_id)
-    out.mkdir(parents=True, exist_ok=False)
-    lab = recovery.Lab(SimpleNamespace(container=args.container, timeout=args.timeout), out)
+    config.find('works/work/time').text = str(matched_protocol.WORKLOAD_SECONDS)
+    out = matched_protocol.output_directory(args.output_dir, 'cr04')
+    lab = recovery.Lab(SimpleNamespace(container=args.container, timeout=args.timeout, docker_cli=baseline.select_docker()), out)
     process = None
     injected = False
     capture = None
     temp = None
     try:
         print(f'Evidence: {out}', flush=True)
+        matched_protocol.reset_trial(args.container, url.path.lstrip('/'), out / 'seed-reset.json')
         settings = lab.preflight()
         if lab.user != config.findtext('username') or lab.database != url.path.lstrip('/'):
             raise RuntimeError('JDBC config and recovery source database/user differ')
@@ -86,7 +98,9 @@ def main():
             'runner_sha256': hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             'java_version': baseline.command([java, '-version']).strip(),
             'image_id': lab.image, 'application_name': application,
-            'load_seconds_before_fault': args.load_seconds, 'balance_columns': baseline_columns,
+            'offset_seconds': offset, 'offset_anchor': 'first_observed_UPDATE',
+            'workload_seconds': matched_protocol.WORKLOAD_SECONDS,
+            'dataset_provenance': matched_protocol.provenance(), 'balance_columns': baseline_columns,
             'settings': settings,
             'resources': lab.docker('inspect', args.container, '--format', '{{.HostConfig.NanoCpus}} {{.HostConfig.Memory}}'),
             'comparison_status': 'provisional_until_MySQL_configuration_and_build_provenance_agreed'})
@@ -102,60 +116,55 @@ def main():
         process = subprocess.Popen([java, '-jar', 'benchbase.jar', '-b', 'smallbank',
             '-c', str(private_config), '--execute=true', '-d', str(raw_out)], cwd=dist,
             stdout=capture, stderr=subprocess.STDOUT)
-        print(f'BenchBase started; waiting at least {args.load_seconds}s before crash.', flush=True)
-        start = time.monotonic()
-        while time.monotonic() - start < args.load_seconds:
-            if process.poll() is not None:
-                raise RuntimeError('BenchBase exited before fault; inspect benchbase-console.log')
-            time.sleep(0.2)
-        deadline = time.monotonic() + args.timeout
+        print(f'BenchBase started; waiting for UPDATE, then offset {offset}s.', flush=True)
+        deadline = time.monotonic() + 60
         observation = None
         while time.monotonic() < deadline:
             if process.poll() is not None:
                 raise RuntimeError('BenchBase stopped before fault')
-            observed = lab.sql(f"SELECT row_to_json(a) FROM (SELECT pid,application_name,state,xact_start,query FROM pg_stat_activity WHERE application_name='{application}' AND state='active' AND xact_start IS NOT NULL LIMIT 1) a;")
-            if observed and int(lab.sql(updates_sql)) > updates_before:
+            observed = lab.sql(f"SELECT row_to_json(a) FROM (SELECT pid,application_name,state,xact_start,query FROM pg_stat_activity WHERE application_name='{application}' AND state='active' AND ltrim(upper(query)) LIKE 'UPDATE %' LIMIT 1) a;")
+            if observed:
                 observation = json.loads(observed)
+                anchor = time.monotonic()
                 break
             time.sleep(0.02)
         if observation is None:
-            raise RuntimeError('No active SmallBank transaction with evidence of table updates observed; crash not injected')
+            raise RuntimeError('No UPDATE observed within 60s; no crash injected')
+        while time.monotonic() < anchor + offset:
+            if process.poll() is not None:
+                raise RuntimeError('BenchBase exited before requested CR04 offset; no crash injected')
+            time.sleep(0.05)
         recovery.save(out / 'inflight-observation.json', {'observed_at': recovery.utc(),
             'writer': observation, 'table_updates_before': updates_before,
             'table_updates_before_fault': int(lab.sql(updates_sql)),
             'limitation': 'Observed before Docker kill; scheduling delay exists before signal delivery'})
-        fault_time, clock = recovery.utc(), time.monotonic()
+        fault_time = recovery.utc()
         recovery.save(out / 'fault.json', {'requested_at': fault_time, 'type': 'docker kill --signal=KILL'})
+        if process.poll() is not None:
+            raise RuntimeError('BenchBase stopped before injection; no crash injected')
         injected = True
-        lab.docker('kill', '--signal=KILL', lab.container)
-        # Stop this run's client before restart so it cannot write during integrity checks.
-        if process.poll() is None:
-            process.terminate()
+        metrics = matched_protocol.recover_crash(lab)
+        # Match MySQL: client handling follows DB readiness, outside database RTO.
+        client_timed_out = False
         try:
-            process.wait(timeout=10)
+            process.wait(timeout=360)
         except subprocess.TimeoutExpired:
-            process.kill()
-            process.wait(timeout=5)
-        lab.docker('start', lab.container)
-        deadline = time.monotonic() + args.timeout
-        probe = None
-        while time.monotonic() < deadline:
+            client_timed_out = True
+            process.terminate()
             try:
-                answer = json.loads(lab.sql("SELECT json_build_object('in_recovery',pg_is_in_recovery(),'accounts',(SELECT count(*) FROM public.accounts));"))
-                if not answer['in_recovery'] and answer['accounts'] > 0:
-                    probe = {'completed_at': recovery.utc(), 'answer': answer}
-                    break
-            except (RuntimeError, json.JSONDecodeError):
-                pass
-            time.sleep(0.25)
-        elapsed = time.monotonic() - clock
-        if probe is None:
-            raise RuntimeError('No successful SmallBank table probe after recovery')
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait(timeout=5)
         after = lab.smallbank()
         recovery.save(out / 'smallbank-after.json', after)
         result = {'scenario': 'smallbank-crash', 'passed': structural_integrity(before, after),
-            'fault_requested_at': fault_time, 'probe': probe, 'rto_seconds': elapsed,
-            'rto_definition': 'Before kill to successful SmallBank table probe; includes stopping BenchBase client and manual restart',
+            'fault_requested_at': fault_time, **metrics,
+            'scenario_code': 'CR04', 'planned_offset_seconds': offset,
+            'actual_offset_seconds': metrics['fault_monotonic'] - anchor,
+            'planned_offset_s': offset, 'actual_offset_ms': (metrics['fault_monotonic'] - anchor) * 1000,
+            'client_exit_code': process.returncode, 'client_timed_out': client_timed_out,
+            'dataset_provenance': matched_protocol.provenance(),
             'workload': 'BenchBase SmallBank, rate 100, one terminal, SERIALIZABLE',
             'rpo_confirmed_lost_transactions': None,
             'rpo_note': 'Not measured: no external commit-ACK journal for BenchBase transactions',

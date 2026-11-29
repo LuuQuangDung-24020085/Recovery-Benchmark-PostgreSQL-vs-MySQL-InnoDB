@@ -1,4 +1,11 @@
 """Offline protocol/outcome tests. They do not prove actual PostgreSQL recovery."""
+
+# Support direct CLI execution and repository package imports.
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import io
 import contextlib
 import json
@@ -13,7 +20,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/postgres'))
-import commit_phase_crash as phase
+from scripts.postgres import commit_phase_crash as phase
 
 
 def state(seqs, balance_count=None):
@@ -145,14 +152,17 @@ class CommitPhaseTests(unittest.TestCase):
     def test_journal_fsync_and_fault_cutoff(self):
         with tempfile.TemporaryDirectory() as td:
             journal = phase.Journal(td)
-            with patch.object(phase.os, 'fsync') as sync:
-                journal.record('attempt', 1)
-                cutoff = phase.time.monotonic()
-                journal.record('ack', 1)
-                self.assertEqual(sync.call_count, 2)
-            self.assertEqual(journal.snapshot(cutoff)['ack'], [])
-            self.assertEqual(journal.snapshot()['ack'], [1])
-            journal.close()
+            try:
+                with patch.object(phase.os, 'fsync') as sync, patch.object(
+                        phase.time, 'monotonic', side_effect=[1.0, 2.0, 3.0, 4.0, 5.0]):
+                    journal.record('attempt', 1)
+                    cutoff = phase.time.monotonic()
+                    journal.record('ack', 1)
+                    self.assertEqual(sync.call_count, 2)
+                self.assertEqual(journal.snapshot(cutoff)['ack'], [])
+                self.assertEqual(journal.snapshot()['ack'], [1])
+            finally:
+                journal.close()
             events = [json.loads(line) for line in (Path(td)/'client-events.jsonl').read_text().splitlines()]
             self.assertEqual([e['kind'] for e in events], ['attempt','ack'])
 

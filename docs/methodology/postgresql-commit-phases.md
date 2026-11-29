@@ -1,5 +1,7 @@
 # Crash theo thời điểm COMMIT
 
+Đây là bộ ACK phụ trợ. Bộ CR01–CR04/PITR01 đối chiếu hai hệ hiện tại được hướng dẫn tại [matched-trials.md](matched-trials.md). Xem [danh mục script PostgreSQL](../../scripts/postgres/README.md) để phân biệt các điểm chạy.
+
 Bộ kiểm thử này xác minh tính nguyên tử và độ bền của các giao dịch có ID và
 nhật ký client lưu ngoài PostgreSQL. Workload là chuyển tiền trong schema phụ trợ
 riêng cho mỗi lượt, không phải giao dịch BenchBase SmallBank. Không gộp số đo hay

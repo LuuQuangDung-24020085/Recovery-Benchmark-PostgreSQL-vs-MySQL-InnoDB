@@ -3,6 +3,13 @@
 Uses instrumented transfers in a separate schema, not BenchBase transactions.
 The during-commit case blocks a deferred trigger inside COMMIT, before durability.
 """
+
+# Support direct CLI execution and repository package imports.
+if __package__ in (None, ""):
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
 import argparse
 from collections import deque
 from datetime import datetime, timezone
@@ -19,7 +26,7 @@ import threading
 import time
 import uuid
 
-import recovery
+from scripts.postgres import recovery
 
 ROOT = Path(__file__).resolve().parents[2]
 PHASES = ('before-commit', 'during-commit', 'after-commit', 'random')
@@ -59,7 +66,7 @@ class Psql:
         self.lab, self.name, self.journal = lab, name, journal
         self.lines, self.tail = queue.Queue(), deque(maxlen=20)
         self.log = (lab.out / (name + '.log')).open('x', encoding='utf-8')
-        self.process = subprocess.Popen(['docker', 'exec', '-i', lab.container, 'psql', '-X', '-qAt',
+        self.process = subprocess.Popen([getattr(lab, 'docker_cli', 'docker'), 'exec', '-i', lab.container, 'psql', '-X', '-qAt',
             '-v', 'ON_ERROR_STOP=1', '-U', lab.user, '-d', lab.database],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding='utf-8', errors='replace', bufsize=1)

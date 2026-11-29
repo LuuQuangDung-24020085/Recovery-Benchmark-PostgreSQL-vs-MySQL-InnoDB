@@ -70,12 +70,13 @@ def assess(state, acknowledged):
 class Lab:
     def __init__(self, args, out):
         self.args, self.out = args, Path(out)
+        self.docker_cli = getattr(args, 'docker_cli', 'docker')
         self.container = args.container
         self.user = self.database = self.image = self.archive_volume = None
 
     def docker(self, *args, input=None, timeout=60):
         try:
-            result = subprocess.run(["docker", *map(str, args)], input=input,
+            result = subprocess.run([self.docker_cli, *map(str, args)], input=input,
                                     capture_output=True, text=True, encoding="utf-8",
                                     errors="replace", timeout=timeout)
         except subprocess.TimeoutExpired as exc:
@@ -239,7 +240,7 @@ AND table_name IN ('accounts','checking','savings') GROUP BY table_name) c;""", 
     def logs(self, container=None):
         name = container or self.container
         try:
-            p = subprocess.run(["docker", "logs", "--timestamps", "--tail", "10000", name],
+            p = subprocess.run([self.docker_cli, "logs", "--timestamps", "--tail", "10000", name],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30)
             if p.returncode:
                 raise RuntimeError(p.stderr.strip() or "docker logs failed")
