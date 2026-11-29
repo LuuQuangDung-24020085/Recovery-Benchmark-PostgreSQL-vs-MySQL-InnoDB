@@ -5,7 +5,7 @@ Chạy độc lập với Crash Recovery. Chứng minh backup toàn phần + bin
 Sơ đồ: seed gốc → source riêng → full backup + tọa độ → 3 transaction hợp lệ → chụp trạng thái kỳ vọng + stop position → xóa 1.000 checking → restore backup vào target riêng → replay đến stop position → so sánh 3 bảng.
 
 ## Cài đặt
-Giải nén ZIP tại root repository Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB; ZIP chứa các đường dẫn tương ứng. Không thay thế file cũ của CR01–CR04. WSL Ubuntu + Docker Desktop, Python 3, image recovery-lab-mysql:8.4, backup seed đã xác minh SHA-256 tại results/mysql/baseline_trial_01/benchbase_pre_baseline.sql.
+Chạy từ thư mục gốc repository. Môi trường gồm WSL Ubuntu, Docker Desktop, Python 3, image recovery-lab-mysql:8.4 và backup seed đã xác minh SHA-256 tại results/mysql/baseline_trial_01/benchbase_pre_baseline.sql.
 
 1. Build image client riêng (có mysqlbinlog 8.4.13 từ RPM Oracle Linux 9 chính thức):
 ~~~bash
@@ -50,7 +50,7 @@ cat "$D/check_table.tsv"
 cat "$D/resources.txt"
 ~~~
 
-Kết quả PASS chỉ chứng minh phục hồi đúng điểm đã chọn trong kịch bản cố định này; ba giao dịch hợp lệ được bảo toàn. Không suy diễn RPO=0 cho crash workload ngẫu nhiên. PITR01 là pilot kiểm chứng đúng đắn; BenchBase và 5 lượt định lượng có thể bổ sung sau khi pilot PASS. Không so sánh trực tiếp thời gian PITR với RTO crash recovery.
+Kết quả PASS chỉ chứng minh phục hồi đúng điểm đã chọn trong kịch bản cố định này; ba giao dịch hợp lệ được bảo toàn. Không suy diễn RPO=0 cho crash workload ngẫu nhiên. Script này thực thi một lượt; chạy lặp ba lượt cho đối chiếu theo [quy trình chính](matched-trials.md). Không so sánh trực tiếp thời gian PITR với RTO crash recovery.
 
 ## Tài liệu tham khảo
 - MySQL 8.4 mysqldump: https://dev.mysql.com/doc/refman/8.4/en/mysqldump.html

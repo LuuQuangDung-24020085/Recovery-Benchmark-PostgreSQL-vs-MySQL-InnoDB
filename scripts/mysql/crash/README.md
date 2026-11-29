@@ -5,7 +5,7 @@ MySQL container cố định: mysql-db; database benchmark: benchbase; volume /v
 Chỉ dùng trên lab disposable. Tất cả script yêu cầu --confirm-crash, và CR04 còn yêu cầu --confirm-reset.
 
 ## Cài đặt
-Giải nén 4 file .sh vào scripts/mysql/crash/ của repository.
+Các script đã nằm trong scripts/mysql/crash/ của repository. Khi cần chạy lặp cùng PostgreSQL, xem [quy trình đối chiếu](../../../docs/methodology/matched-trials.md); wrapper `scripts/mysql/run_mysql_recovery_wsl.py` chuẩn bị các bản sao LF để chạy trong WSL.
 Mở WSL, cd tới thư mục repository. Không chạy đồng thời nhiều script.
 Đóng các session BenchBase khác trước khi chạy. Đảm bảo Docker Desktop, mysql-db và JDK đang hoạt động.
 Script xác thực MySQL qua MYSQL_ROOT_PASSWORD trong container (không in mật khẩu).
@@ -47,4 +47,4 @@ Mỗi script tạo results/mysql/cr0X_<UTC timestamp>/ riêng.
 - RTO là độ sẵn sàng SQL trong container, không phải RTO end-to-end của client. Các script dùng SIGKILL container, không phải mất điện; OS/cache/volume vẫn tồn tại. Không dùng crash log aggregate để suy ra RPO chính xác.
 - Chạy 1 lượt pilot từng kịch bản; chỉ sau khi pilot đạt, chạy các lượt chính thức. CR04 restore seed mỗi lượt. Báo cáo correctness CR01–03 riêng với RTO benchmark CR04.
 
-Kiểm tra trong môi trường tạo script: bash -n cả 4, guard xác nhận, chạy luồng mô phỏng Docker cho CR01/CR02/CR03 và CR04 (bản mô phỏng rút ngắn thời gian, seed giả). Chưa test tích hợp với Docker/MySQL/BenchBase thật của người dùng.
+Kiểm tra cú pháp hoặc mô phỏng không thay thế thực nghiệm trên Docker/MySQL/BenchBase. Kết luận một lượt thực tế dựa vào thư mục kết quả, bằng chứng cửa sổ lỗi, readiness và kiểm chứng dữ liệu của đúng lượt đó.

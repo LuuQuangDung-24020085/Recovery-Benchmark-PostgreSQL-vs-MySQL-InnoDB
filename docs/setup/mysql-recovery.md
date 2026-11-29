@@ -1,25 +1,20 @@
 # ROLE 1 — MySQL 8.4 / InnoDB execution guide
 
+Danh mục từng công cụ: [scripts/mysql](../../scripts/mysql/README.md). Quy trình đối chiếu hiện tại: [matched-trials](../methodology/matched-trials.md). Các bước build/create/load dưới đây dành cho môi trường mới; không chạy lại trên dữ liệu đang đo chỉ để kiểm tra project. Khi hai profile đã đồng bộ, dùng công cụ kiểm tra trong `scripts/common/` trước khi cân nhắc build lại.
+
 ## Scope and repository
 - Repository: `Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB`
-- Branch: `MySQL/InnoDB`
+- The MySQL implementation is integrated with PostgreSQL in the shared repository.
 - DBMS: MySQL 8.4, InnoDB
 - Workload: CMU BenchBase SmallBank
-- The root `docker-compose.yml` is shared by the team. Merge the MySQL service fragment; do not replace the shared Compose file.
+- The root `docker-compose.yml` already declares both services. The files in `docs/setup/examples/mysql/` are reference fragments, not additional Compose files to apply.
 
-## Stage 0 — Apply this patch
-1. Extract the ZIP outside the repository.
-2. Open PowerShell and run `APPLY_ROLE1.ps1`.
-3. The script checks the exact repository root and branch. It does not commit or push.
-4. Review `git status --short` and inspect every changed file.
-5. Append `docs/mysql.gitignore.fragment` to the repository-root `.gitignore` if those exclusions are not already present.
+## Stage 0 — Prepare the shared checkout
+Use the repository's root README and `.env.example`. MySQL source files and output ignore rules are already integrated; no ZIP patch installer is required. Run commands from the repository root.
 
 ## Stage 1 — Docker/MySQL
-1. Add the four values from `docs/mysql.env.example` to the local root `.env`. These simple credentials are for a disposable localhost-only lab; do not expose this service to a network or reuse the credentials elsewhere.
-2. Merge `docs/mysql-compose-service.yml` into the team's root `docker-compose.yml`:
-   - Add the `mysql` service under `services`.
-   - Add `mysql-data` under the root `volumes` only if absent.
-   - Reuse the existing `recovery-network`; do not define a duplicate.
+1. Set the MySQL values in the local `.env` using the root `.env.example`. Use disposable lab credentials for this localhost-only environment.
+2. Keep the existing shared `docker-compose.yml`; it already defines the MySQL service, `mysql-data` and `recovery-network`.
 3. From repository root:
    ```powershell
    docker compose config
@@ -46,7 +41,7 @@ Record the BenchBase commit SHA printed by the script. The PostgreSQL member mus
 The BenchBase README documents the MySQL profile as `./mvnw clean package -P mysql` and creates `target/benchbase-mysql.tgz`. Run BenchBase from the extracted distribution directory or use the absolute path to `benchbase.jar`.
 
 ## Stage 3 — Create/load SmallBank
-Use the MySQL profile config. The included XML uses the lab password `password`, matching `MYSQL_PASSWORD=password` in the provided local example. If you change that environment value, update the `<password>` element in both MySQL XML files too:
+Use the MySQL profile config and ensure its private connection credentials match the local `.env`. Keep real credentials out of committed templates. For a new, empty database, the original create/load command is:
 ```bash
 BENCHBASE_HOME="$HOME/database-recovery/dist/mysql/benchbase-mysql"
 java -jar "$BENCHBASE_HOME/benchbase.jar" \
@@ -135,7 +130,7 @@ git diff
 ```
 Commit only reviewed source/config/scripts and experiment metadata. Do not commit `.env`, passwords, database data files, SQL backup dumps or binary logs.
 ```powershell
-git add docker/mysql benchbase/configs/mysql scripts/mysql docs/mysql-compose-service.yml docs/mysql.env.example docs/mysql.gitignore.fragment docs/ROLE1_MYSQL_EXECUTION.md experiments/crash-recovery/mysql experiments/pitr/mysql
+git add docker/mysql benchbase/configs/mysql scripts/mysql docs/setup/examples/mysql/mysql-compose-service.yml docs/setup/examples/mysql/mysql.env.example docs/setup/examples/mysql/mysql.gitignore.fragment docs/setup/mysql-recovery.md experiments/crash-recovery/mysql experiments/pitr/mysql
 git commit -m "feat(mysql): configure InnoDB recovery"
 git push origin "MySQL/InnoDB"
 ```

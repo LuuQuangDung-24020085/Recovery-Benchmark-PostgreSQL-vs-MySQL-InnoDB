@@ -1,55 +1,64 @@
-﻿# Secrets
+# Private configuration
 .env
 .env.*
 !.env.example
 
-# Database data and logs
+# Database data and backups
 pgdata/
 mysql-data/
 postgres-data/
 wal-archive/
+backups/
+backup/
 binlog.*
 *.ibd
 *.ibdata
 *.log
 *.pid
-
-# Backups
-backups/
-backup/
 *.dump
 *.backup
 *.tar
 *.tar.gz
 *.gz
 
-# Experiment output
-results/raw/*
-!results/raw/.gitkeep
-results/processed/*
-!results/processed/.gitkeep
-results/figures/*
-!results/figures/.gitkeep
+# Generated results; keep the scaffold
+/results/*
+!/results/raw/
+!/results/processed/
+!/results/figures/
+/results/raw/*
+/results/processed/*
+/results/figures/*
+!/results/raw/.gitkeep
+!/results/processed/.gitkeep
+!/results/figures/.gitkeep
 
-# Java
+# Generated experiment evidence; keep directory placeholders
+/experiments/**
+!/experiments/**/
+!/experiments/**/.gitkeep
+!/experiments/README.md
+
+# Local provenance and generated reports
+/docs/architecture/benchbase-provenance.json
+/docs/reports/*
+!/docs/reports/.gitkeep
+!/docs/reports/README.md
+
+# Java and Python
 target/
 *.class
-
-# Python
+*.jar
 __pycache__/
-*.pyc
+*.py[cod]
 .venv/
+.pytest_cache/
+.coverage
+htmlcov/
 
 # IDE and OS
 .idea/
 .vscode/
 .DS_Store
 Thumbs.db
-
-# MySQL Role 1 - generated files to the repository-root .gitignore
-/backups/mysql/
-/results/mysql/
-/mysql-data/
-/binlog.[0-9]*
-/experiments/crash-recovery/mysql/*.log
-/experiments/pitr/mysql/*.binlog
+~$*

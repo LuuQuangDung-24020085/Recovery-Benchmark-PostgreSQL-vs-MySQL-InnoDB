@@ -1,13 +1,10 @@
 # MySQL Recovery Benchmark — chạy lặp CR01–CR04 và PITR01–PITR02
 
-## 1. Cài đặt
-Giải nén ZIP tại root repository Recovery-Benchmark-PostgreSQL-vs-MySQL-InnoDB.
-ZIP chỉ thêm:
-- scripts/mysql/run_recovery_trials.sh
-- README_RECOVERY_TRIALS.md
+Phạm vi bộ đối chiếu chính là CR01–CR04 và PITR01, mỗi kịch bản ba lượt. Các ví dụ `--suite=all`/năm lượt dưới đây mô tả đầy đủ khả năng của script gốc, có thể gồm PITR02. Để chỉ chạy phạm vi chính và xử lý xuống dòng Bash trong WSL, xem [quy trình đối chiếu](matched-trials.md) và [danh mục MySQL](../../scripts/mysql/README.md).
 
-Sử dụng 6 script pilot đã có trong commit 401df5a; không ghi đè hoặc sửa các
-script đó. Yêu cầu WSL Bash, Python 3, Git, Docker Desktop, seed gốc đã xác minh,
+## 1. Cài đặt
+Sử dụng `scripts/mysql/run_recovery_trials.sh` cùng các script CR/PITR trong
+repository. Yêu cầu WSL Bash, Python 3, Git, Docker Desktop, seed gốc đã xác minh,
 hai image MySQL/binlog tools và BenchBase/Java như lúc chạy pilot.
 Chạy từ thư mục root repository trên WSL, không chạy lệnh bash trực tiếp trong
 PowerShell (nếu đang ở PowerShell, gõ wsl trước).

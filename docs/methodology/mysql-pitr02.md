@@ -1,5 +1,7 @@
 # PITR02 — Khôi phục sau xóa nhầm, với workload SmallBank (MySQL/InnoDB)
 
+Kịch bản mở rộng, không nằm trong bộ đối chiếu chính CR01–CR04 và PITR01. Chỉ chạy khi chủ động chọn PITR02; xem [quy trình chính](matched-trials.md) cho phạm vi còn lại.
+
 ## Mục đích và phạm vi
 PITR01 kiểm tra full backup + binlog với ba giao dịch hợp lệ có kiểm soát.
 PITR02 tăng lượng thay đổi bằng chính BenchBase: 300 giây, 100 requests/s, 1 terminal,
